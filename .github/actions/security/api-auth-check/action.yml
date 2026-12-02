@@ -27,6 +27,16 @@ inputs:
     description: Comma-separated statuses that mean 'authentication required' (add 302 for apps that redirect to a login page)
     required: false
     default: 401,403
+  summary-file:
+    description: Markdown file the report is appended to instead of the job summary
+    required: false
+    default: ""
+  findings-file:
+    description: >-
+      Write the failing operations here, one JSON object per line, and do not fail: the caller decides
+      (used by the security scan triage job)
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -39,6 +49,9 @@ runs:
         ALLOWLIST: ${{ inputs.allowlist }}
         METHODS: ${{ inputs.methods }}
         REJECT_STATUS: ${{ inputs.reject-status }}
+        SUMMARY_FILE: ${{ inputs.summary-file }}
+        FINDINGS_FILE: ${{ inputs.findings-file }}
       run: |
         python3 "$GITHUB_ACTION_PATH/api_auth_check.py" --spec "$SPEC" --base-url "$BASE_URL" \
-          ${ALLOWLIST:+--allowlist "$ALLOWLIST"} --methods "$METHODS" --reject-status "$REJECT_STATUS"
+          ${ALLOWLIST:+--allowlist "$ALLOWLIST"} --methods "$METHODS" --reject-status "$REJECT_STATUS" \
+          ${SUMMARY_FILE:+--summary "$SUMMARY_FILE"} ${FINDINGS_FILE:+--findings "$FINDINGS_FILE"}

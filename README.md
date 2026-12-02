@@ -950,6 +950,8 @@ POST /api/app/keycloak/webhooks/users/  # called by Keycloak; protected by a sha
 - **allowlist**: _Optional_. The allowlist file. Default is empty.
 - **methods**: _Optional_. Comma-separated methods to call. Default is `GET,POST,PUT,PATCH,DELETE`; use `GET` for a read-only run.
 - **reject-status**: _Optional_. Comma-separated statuses meaning "authentication required". Default is `401,403`; add `302` for applications that redirect to a login page.
+- **summary-file**: _Optional_. Markdown file the report is appended to instead of the job summary. Default is empty.
+- **findings-file**: _Optional_. File where the failing operations are written, one JSON object per line; with it the action does not fail and the caller decides (used by the AI triage of the security scan). Default is empty.
 
 The script can also be run locally: `python3 api_auth_check.py --spec openapi.json --base-url https://... --dry-run` prints the requests without sending them, `--self-test` checks the script against a fake API.
 
@@ -1899,6 +1901,13 @@ Executed only when their inputs are set:
 
 The jobs run `docker`, so the runner must provide it.
 
+**AI triage** (on by default, `RUN_AI_TRIAGE: false` turns it off): the scanner jobs no longer fail or write their own summary; a final `triage` job gives the blocking findings to Claude (Claude Code, read-only tools on the checkout and the reports, model `AI_TRIAGE_MODEL`, at most 10 USD per run). Claude marks the ones it can show do not affect the project (e.g. a vulnerable function that is never called) as false positives and writes a recap. The run summary is that recap, then the hidden findings with Claude's reason, then the scanner tables, both collapsed. The run fails only for the blocking findings that are left.
+
+- Secrets (gitleaks) and API operations without authentication are never hidden.
+- Without the `ANTHROPIC_API_KEY` secret, or if Claude fails, nothing is hidden and the scanner tables are shown expanded.
+- A hidden finding is checked again at every run; to ignore one for good, add it to the scanner's ignore file (`.gitleaksignore`, `OSV_CONFIG`, `.github/zizmor.yml`, `TRIVY_IGNOREFILE`, `ZAP_RULES_FILE`, `API_AUTH_ALLOWLIST`, `NUCLEI_EXCLUDE`). Claude's reason names the entry to add.
+- Claude reads the source code, so when `ANTHROPIC_API_KEY` is passed the code is sent to the Anthropic API: check that the project's contract allows it.
+
 It accepts these optional inputs:
 
 - **FAIL_ON**: lowest severity that fails a job: `low`, `medium`, `high` or `critical`. Default is **high**.
@@ -1907,7 +1916,7 @@ It accepts these optional inputs:
 - **OSV_CONFIG**: an `osv-scanner.toml` applied to every lockfile (osv-scanner alone applies a root one only to the root lockfile).
 - **ZIZMOR_EXCLUDE**: workflow files left out of the zizmor audit, one per line.
 - **TRIVY_IMAGES**: container images to scan, one full reference per line. GHCR images are pulled with the workflow token.
-- **TRIVY_IGNOREFILE**: trivy ignore file with the accepted Dockerfile / IaC findings.
+- **TRIVY_IGNOREFILE**: trivy ignore file with the accepted findings, for both the images and the Dockerfiles / IaC files.
 - **TARGET_URL**: URL of the deployed environment (e.g. testing). Enables the ZAP job.
 - **ZAP_PAGES**: paths of `TARGET_URL` scanned by the ZAP baseline, one per line. Default is **/**.
 - **ZAP_RULES_FILE**: ZAP rules file (tab-separated rule id, `IGNORE`/`WARN`/`FAIL`/`OUTOFSCOPE`, description). Rules marked `FAIL` fail the job.
@@ -1918,6 +1927,9 @@ It accepts these optional inputs:
 - **API_AUTH_METHODS**: methods called by the API auth check. Default is **GET,POST,PUT,PATCH,DELETE**.
 - **KEYCLOAK_TOKEN_URL** and **KEYCLOAK_CLIENT_ID**: Keycloak token endpoint and public client (with direct access grants) used to authenticate the ZAP API scan.
 - **NUCLEI_TARGETS**: URLs scanned by Nuclei, one per line. Enables the Nuclei job.
+- **NUCLEI_EXCLUDE**: Nuclei template ids left out of the scan (accepted findings), one per line.
+- **RUN_AI_TRIAGE**: Claude reviews the blocking findings and writes the run summary (see **AI triage** above). Default is **true**; set it to `false` for one summary and one outcome per scanner job.
+- **AI_TRIAGE_MODEL**: Claude model of the triage. Default is **claude-sonnet-5-5**; `claude-opus-5-5` reviews more thoroughly at twice the price.
 - **RUN_ON**: the _label_ to select the correct _github-runner_ that will execute this workflow. Default is **zupit-agents**.
 - **RUNNERS_CONTAINER_GROUP**: The runners group used to execute this workflow. Default is **Container**. If set to an empty string (`''`), the group is omitted and `runs-on` uses only the **RUN_ON** label (e.g. to run on WarpBuild runners).
 
@@ -1925,6 +1937,7 @@ It also accepts these optional secrets:
 
 - **ZAP_KEYCLOAK_USERNAME** and **ZAP_KEYCLOAK_PASSWORD**: Keycloak user for the authenticated ZAP API scan.
 - **TRIVY_REGISTRY_USERNAME** and **TRIVY_REGISTRY_PASSWORD**: registry credentials for `TRIVY_IMAGES` outside GHCR.
+- **ANTHROPIC_API_KEY**: Anthropic API key for `RUN_AI_TRIAGE`.
 
 The calling job must grant `contents: read` and `packages: read`.
 
@@ -1955,6 +1968,7 @@ jobs:
         secrets:
             ZAP_KEYCLOAK_USERNAME: ${{ secrets.ZAP_KEYCLOAK_USERNAME }}
             ZAP_KEYCLOAK_PASSWORD: ${{ secrets.ZAP_KEYCLOAK_PASSWORD }}
+            ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
 ---

@@ -113,7 +113,7 @@ def probe(base_url, method, url, timeout):
         return f"error: {getattr(e, 'reason', e)}"
 
 
-def report(called, exposed, errors, allowed, stale):
+def report(called, exposed, errors, allowed, stale, summary):
     if exposed or errors:
         head = f"### ❌ API auth check: {len(exposed)} of {called} operations answer without authentication"
         head += f", {len(errors)} requests failed" if errors else ""
@@ -131,8 +131,8 @@ def report(called, exposed, errors, allowed, stale):
         lines += [f"| {m} | `{p}` | {e} |" for m, p, e in errors]
     text = "\n".join(lines) + "\n"
     print(text)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+    if summary:
+        with open(summary, "a") as f:
             f.write(text)
     if os.environ.get("GITHUB_ACTIONS"):
         for m, p, s in exposed:
@@ -162,7 +162,14 @@ def run(args):
     if args.dry_run:
         return 0
     stale = sorted(k for k in allowlist if k[0] in methods and k not in {(m, p) for m, p, _ in ops})
-    report(len(ops) - len(allowed), exposed, errors, allowed, stale)
+    report(len(ops) - len(allowed), exposed, errors, allowed, stale, args.summary or os.environ.get("GITHUB_STEP_SUMMARY"))
+    if args.findings:
+        # one JSON object per line for a caller that decides itself whether to fail (the security scan triage job)
+        with open(args.findings, "w") as f:
+            for m, p, what in [(m, p, f"answers {s} without authentication") for m, p, s in exposed] + errors:
+                finding = {"id": f"api-auth:{m} {p}", "tool": "API auth check", "ai": False, "text": f"{m} {p}: {what}"}
+                f.write(json.dumps(finding) + "\n")
+        return 0
     return 1 if exposed or errors else 0
 
 
@@ -209,9 +216,15 @@ def self_test():
             param=[],
             timeout=5,
             dry_run=False,
+            summary=None,
+            findings=None,
         )
         os.environ.pop("GITHUB_STEP_SUMMARY", None)
         assert run(args) == 1
+        args.findings = os.path.join(tmp, "findings.jsonl")
+        assert run(args) == 0, "with --findings the caller decides whether to fail"
+        found = [json.loads(line)["id"] for line in open(args.findings)]
+        assert found == ["api-auth:POST /open", "api-auth:GET /redirect"], found
     server.shutdown()
     assert ("GET", "/protected/0") in calls and ("DELETE", "/protected/0") in calls, calls
     assert ("POST", "/open") in calls and ("GET", "/redirect") in calls, calls
@@ -232,6 +245,8 @@ def main():
     parser.add_argument("--param", action="append", default=[], metavar="NAME=VALUE", help="value for a path parameter")
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("--dry-run", action="store_true", help="print the requests without sending them")
+    parser.add_argument("--summary", help="markdown file the report is appended to (default: $GITHUB_STEP_SUMMARY)")
+    parser.add_argument("--findings", help="write the failing operations here as JSON lines and exit 0 (caller decides)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
