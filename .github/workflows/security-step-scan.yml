@@ -731,18 +731,26 @@ jobs:
             2. Review the code for security issues the scanners can't find: access control on every endpoint and view
                (missing permission checks, other users' objects reachable by id), injection (SQL, command, template,
                path), file uploads and downloads, SSRF, unsafe deserialization, authentication, session and token
-               handling, secrets in the code, insecure settings. Report only the issues you can show, with file:line and
-               how they can be exploited: no style issues, no hypothetical ones. They don't fail the run.
-            3. Write the recap: GitHub markdown, at most 40 lines, no title. First what needs fixing, most urgent first,
-               with the fix (version to upgrade to, file:line); findings with "ai": false (secrets, API operations without
-               authentication) always need fixing. Then the issues of the code review, most severe first, with the fix
-               (leave the section out if there are none). Then, briefly, what below the threshold is worth knowing.
-               Don't repeat the scanner tables.
+               handling, secrets in the code, insecure settings. Report only the issues you can show: no style issues,
+               no hypothetical ones. They don't fail the run. Return them in code_review.issues, each with severity,
+               title, location (file:line), detail (what an attacker can do and how, one or two sentences) and fix; and
+               in code_review.checked, one or two sentences on what you reviewed (areas, main files), also when you
+               found nothing.
+            3. Write the recap of the scanner findings: GitHub markdown, at most 25 lines, no title. First what needs
+               fixing, most urgent first, with the fix (version to upgrade to, file:line); findings with "ai": false
+               (secrets, API operations without authentication) always need fixing. Then, briefly, what below the
+               threshold is worth knowing. Don't repeat the scanner tables or the code review, shown separately.
           SCHEMA: >-
-            {"type": "object", "additionalProperties": false, "required": ["verdicts", "recap"], "properties": {
+            {"type": "object", "additionalProperties": false, "required": ["verdicts", "code_review", "recap"],
+            "properties": {
             "verdicts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
             "required": ["id", "verdict", "reason"], "properties": {"id": {"type": "string"},
             "verdict": {"enum": ["false_positive", "real", "unsure"]}, "reason": {"type": "string"}}}},
+            "code_review": {"type": "object", "additionalProperties": false, "required": ["checked", "issues"],
+            "properties": {"checked": {"type": "string"}, "issues": {"type": "array", "items": {"type": "object",
+            "additionalProperties": false, "required": ["severity", "title", "location", "detail", "fix"],
+            "properties": {"severity": {"enum": ["high", "medium", "low"]}, "title": {"type": "string"},
+            "location": {"type": "string"}, "detail": {"type": "string"}, "fix": {"type": "string"}}}}}},
             "recap": {"type": "string"}}}
         run: |
           mkdir -p .security-reports
@@ -784,13 +792,24 @@ jobs:
           hidden=$(jq 'map(select(.reason != null)) | length' triaged.json)
           failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$JOBS")
 
+          [ -n "$note" ] || review=", $(jq '.structured_output.code_review.issues | length' claude.json) issues found by Claude's code review"
+
           {
             if [ "$visible" -gt 0 ] || [ -n "$failed" ]; then icon="❌"; else icon="✅"; fi
-            echo "### $icon Security scan: $visible blocking findings, $hidden hidden by Claude as false positives"
+            echo "### $icon Security scan: $visible blocking findings, $hidden hidden by Claude as false positives${review:-}"
             [ -z "$failed" ] || echo "Scanner jobs failed, their results are missing: $failed"
             echo
             if [ -n "$note" ]; then echo "$note"; else jq -r '.structured_output.recap' claude.json; fi
             echo
+            if [ -z "$note" ]; then
+              # Claude's own review of the code, apart from the scanner findings; it never fails the run
+              jq -r '.structured_output.code_review
+                | "#### Code review by Claude: \(.issues | length) issues", "", "Checked: \(.checked)", "",
+                  (.issues | sort_by({high: 0, medium: 1, low: 2}[.severity])[]
+                   | "- \({high: "🔴", medium: "🟠", low: "🟡"}[.severity]) **\(.title)** (`\(.location)`): \(.detail) Fix: \(.fix)")
+              ' claude.json
+              echo
+            fi
             if [ "$hidden" -gt 0 ]; then
               echo "<details><summary>Hidden by Claude ($hidden)</summary>"
               echo
