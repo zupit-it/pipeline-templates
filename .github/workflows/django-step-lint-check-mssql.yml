@@ -108,11 +108,12 @@ jobs:
         run: python -m flake8 .
       - name: Lint with black
         run: python -m black --check .
+      # manage.py output (app logs included) is shown only if the command fails
       - name: Django check
-        run: python manage.py check
+        run: python manage.py check > "$RUNNER_TEMP/django.log" 2>&1 || { cat "$RUNNER_TEMP/django.log"; exit 1; }
       - name: Django validate templates
-        run: python manage.py validate_templates
+        run: python manage.py validate_templates > "$RUNNER_TEMP/django.log" 2>&1 || { cat "$RUNNER_TEMP/django.log"; exit 1; }
       - name: Django check migrations
-        run: python manage.py makemigrations ${{ inputs.DJANGO_MIGRATIONS_CHECK_APPS }} --check --dry-run
+        run: python manage.py makemigrations ${{ inputs.DJANGO_MIGRATIONS_CHECK_APPS }} --check --dry-run > "$RUNNER_TEMP/django.log" 2>&1 || { cat "$RUNNER_TEMP/django.log"; exit 1; }
       - name: Django validate migration
-        run: python manage.py migrate --noinput
+        run: python manage.py migrate --noinput > "$RUNNER_TEMP/django.log" 2>&1 || { cat "$RUNNER_TEMP/django.log"; exit 1; }
