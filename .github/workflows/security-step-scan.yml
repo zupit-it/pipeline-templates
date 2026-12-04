@@ -247,7 +247,6 @@ jobs:
             osv-report.json
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   gitleaks:
     if: inputs.RUN_GITLEAKS
@@ -295,7 +294,6 @@ jobs:
             gitleaks-report.json
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   zizmor:
     if: inputs.RUN_ZIZMOR
@@ -348,7 +346,6 @@ jobs:
             zizmor.sarif
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   trivy:
     if: inputs.RUN_TRIVY
@@ -460,7 +457,6 @@ jobs:
             trivy-out/
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   zap:
     if: inputs.RUN_ZAP && inputs.TARGET_URL != ''
@@ -502,7 +498,7 @@ jobs:
       # OPENAPI_COMMAND may run an image of this repository's packages (e.g. to export the schema)
       - name: Log in to GHCR
         if: inputs.OPENAPI_COMMAND != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -622,7 +618,6 @@ jobs:
             zap-out/zap*.*
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   nuclei:
     if: inputs.RUN_NUCLEI && inputs.NUCLEI_TARGETS != ''
@@ -680,7 +675,6 @@ jobs:
             nuclei-out/nuclei-report.jsonl
             summary.md
             *-findings.jsonl
-          retention-days: 90
 
   # With RUN_AI_TRIAGE: Claude reads the blocking findings, the full reports and the code (read-only tools; the
   # repository's own Claude settings, hooks, CLAUDE.md and MCP servers are ignored), marks the false positives and writes
@@ -836,4 +830,3 @@ jobs:
           path: |
             claude.json
             triaged.json
-          retention-days: 90
