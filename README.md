@@ -1901,7 +1901,7 @@ Executed only when their inputs are set:
 
 The jobs run `docker`, so the runner must provide it.
 
-**AI triage** (on by default, `RUN_AI_TRIAGE: false` turns it off): the scanner jobs no longer fail or write their own summary; a final `triage` job gives the blocking findings to Claude (Claude Code, read-only tools on the checkout and the reports, model `AI_TRIAGE_MODEL`, at most 10 USD per run). Claude marks the ones it can show do not affect the project (e.g. a vulnerable function that is never called) as false positives and writes a recap. The run summary is that recap, then the hidden findings with Claude's reason, then the scanner tables, both collapsed. The run fails only for the blocking findings that are left.
+**AI triage** (on by default, `RUN_AI_TRIAGE: false` turns it off): the scanner jobs no longer fail or write their own summary; a final `triage` job gives the blocking findings to Claude (Claude Code in a container with the checkout mounted read-only: file tools and read-only git commands on the whole history, model `AI_TRIAGE_MODEL`, at most `AI_TRIAGE_MAX_BUDGET_USD` per run). Claude marks the ones it can show do not affect the project (e.g. a vulnerable function that is never called) as false positives, reviews the code for what the scanners can't find (access control, injection, file handling, SSRF, authentication, secrets, settings) and writes a recap. The code review issues are in the recap and don't fail the run. The run summary is that recap, then the hidden findings with Claude's reason, then the scanner tables, both collapsed. The run fails only for the blocking findings that are left.
 
 - Secrets (gitleaks) and API operations without authentication are never hidden.
 - Without the `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` secret, or if Claude fails, nothing is hidden and the scanner tables are shown expanded.
@@ -1930,6 +1930,7 @@ It accepts these optional inputs:
 - **NUCLEI_EXCLUDE**: Nuclei template ids left out of the scan (accepted findings), one per line.
 - **RUN_AI_TRIAGE**: Claude reviews the blocking findings and writes the run summary (see **AI triage** above). Default is **true**; set it to `false` for one summary and one outcome per scanner job.
 - **AI_TRIAGE_MODEL**: Claude model of the triage. Default is **claude-sonnet-5-5**; `claude-opus-5-5` reviews more thoroughly at twice the price.
+- **AI_TRIAGE_MAX_BUDGET_USD**: spending cap of one triage run in USD; if Claude reaches it, nothing is hidden. Default is **10**.
 - **RUN_ON**: the _label_ to select the correct _github-runner_ that will execute this workflow. Default is **zupit-agents**.
 - **RUNNERS_CONTAINER_GROUP**: The runners group used to execute this workflow. Default is **Container**. If set to an empty string (`''`), the group is omitted and `runs-on` uses only the **RUN_ON** label (e.g. to run on WarpBuild runners).
 

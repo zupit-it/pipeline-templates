@@ -140,6 +140,11 @@ on:
         required: false
         type: string
         default: "claude-sonnet-5-5"
+      AI_TRIAGE_MAX_BUDGET_USD:
+        description: Spending cap of one triage run in USD; if Claude reaches it, nothing is hidden
+        required: false
+        type: number
+        default: 10
     secrets:
       ANTHROPIC_API_KEY:
         description: Anthropic API key for RUN_AI_TRIAGE
@@ -686,31 +691,31 @@ jobs:
     needs: [osv-scan, gitleaks, zizmor, trivy, zap, nuclei]
     if: ${{ !cancelled() && inputs.RUN_AI_TRIAGE }}
     runs-on: ${{ inputs.RUNNERS_CONTAINER_GROUP != '' && fromJSON(format('{{"labels":"{0}","group":"{1}"}}', inputs.RUN_ON, inputs.RUNNERS_CONTAINER_GROUP)) || inputs.RUN_ON }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0 # Claude searches the git history
 
       - uses: actions/download-artifact@v8
         with:
           path: .security-reports
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-
-      - name: Review the findings with Claude
+      - name: Review the findings and the code with Claude
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MODEL: ${{ inputs.AI_TRIAGE_MODEL }}
+          MAX_BUDGET: ${{ inputs.AI_TRIAGE_MAX_BUDGET_USD }}
           JOBS: ${{ toJSON(needs) }}
           PROMPT: |
-            You review the blocking findings of a periodic security scan of this repository, to cut the noise.
-            .security-reports/findings.json lists them (id, tool, ai, text); .security-reports/scanners.md is the summary
-            of every scanner, findings below the threshold included; the full reports are in the other folders of
-            .security-reports.
+            You review the blocking findings of a periodic security scan of this repository, to cut the noise, and the
+            code itself for what the scanners can't find. .security-reports/findings.json lists the findings (id, tool,
+            ai, text); .security-reports/scanners.md is the summary of every scanner, findings below the threshold
+            included; the full reports are in the other folders of .security-reports. The whole git history is there:
+            use git log, show, blame, grep and diff when it helps, e.g. to see when a secret was added and whether it is
+            still in the code, or how a check changed.
 
             1. For every finding with "ai": true, check it against the code and the reports and give a verdict:
                - false_positive: you verified that it cannot affect this project (e.g. the vulnerable function is never
@@ -723,10 +728,16 @@ jobs:
                not evidence. The reason is one sentence with the evidence (file:line); for a false positive, add the
                entry that ignores it for good (osv-scanner.toml, .github/zizmor.yml, trivy ignore file, ZAP rules file,
                NUCLEI_EXCLUDE input).
-            2. Write the recap: GitHub markdown, at most 25 lines, no title. First what needs fixing, most urgent first,
+            2. Review the code for security issues the scanners can't find: access control on every endpoint and view
+               (missing permission checks, other users' objects reachable by id), injection (SQL, command, template,
+               path), file uploads and downloads, SSRF, unsafe deserialization, authentication, session and token
+               handling, secrets in the code, insecure settings. Report only the issues you can show, with file:line and
+               how they can be exploited: no style issues, no hypothetical ones. They don't fail the run.
+            3. Write the recap: GitHub markdown, at most 40 lines, no title. First what needs fixing, most urgent first,
                with the fix (version to upgrade to, file:line); findings with "ai": false (secrets, API operations without
-               authentication) always need fixing. Then, briefly, what below the threshold is worth knowing. Don't repeat
-               the scanner tables.
+               authentication) always need fixing. Then the issues of the code review, most severe first, with the fix
+               (leave the section out if there are none). Then, briefly, what below the threshold is worth knowing.
+               Don't repeat the scanner tables.
           SCHEMA: >-
             {"type": "object", "additionalProperties": false, "required": ["verdicts", "recap"], "properties": {
             "verdicts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
@@ -741,19 +752,19 @@ jobs:
           done > .security-reports/scanners.md
 
           note=""
-          if [ -n "$ANTHROPIC_API_KEY" ]; then
-            auth=(--bare) # --bare reads only ANTHROPIC_API_KEY
-          elif [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
-            # subscription token, which --bare ignores: user settings only, so the repository's hooks don't run
-            auth=(--setting-sources user)
-          fi
-          if [ "${#auth[@]}" -eq 0 ]; then
+          if [ -z "$ANTHROPIC_API_KEY$CLAUDE_CODE_OAUTH_TOKEN" ]; then
             note="Claude review skipped: neither the ANTHROPIC_API_KEY nor the CLAUDE_CODE_OAUTH_TOKEN secret is set, nothing is hidden."
           else
-            # ponytail: fixed 10 USD cap per run, make it an input if a large repository needs more
-            npx -y @anthropic-ai/claude-code@2.1.334 -p "$PROMPT" --model "$MODEL" --effort high "${auth[@]}" \
-              --restricted --strict-mcp-config --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \
-              --max-budget-usd 10 --no-session-persistence --output-format json --json-schema "$SCHEMA" > claude.json || true
+            # In a container with the checkout read-only: Claude's commands (read-only git only) can't change the reports
+            # read below or the runner's files. --bare reads only ANTHROPIC_API_KEY, so a subscription token runs
+            # without it (--restricted already skips the settings files and their hooks).
+            docker run --rm -v "$PWD:/repo:ro" -w /repo -e ANTHROPIC_API_KEY -e CLAUDE_CODE_OAUTH_TOKEN \
+              -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+              node:24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f \
+              npx -y @anthropic-ai/claude-code@2.1.334 -p "$PROMPT" --model "$MODEL" --effort high ${ANTHROPIC_API_KEY:+--bare} \
+              --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash \
+              --allowedTools Read Grep Glob "Bash(git log *)" "Bash(git show *)" "Bash(git blame *)" "Bash(git grep *)" "Bash(git diff *)" \
+              --max-budget-usd "$MAX_BUDGET" --no-session-persistence --output-format json --json-schema "$SCHEMA" > claude.json || true
             # an API error also exits 0: only a structured output counts
             if jq -e '.structured_output.recap' claude.json > /dev/null 2>&1; then
               jq -r '"Claude: \(.num_turns) turns, \(.total_cost_usd) USD"' claude.json
