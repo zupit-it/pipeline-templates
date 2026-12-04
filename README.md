@@ -1904,9 +1904,9 @@ The jobs run `docker`, so the runner must provide it.
 **AI triage** (on by default, `RUN_AI_TRIAGE: false` turns it off): the scanner jobs no longer fail or write their own summary; a final `triage` job gives the blocking findings to Claude (Claude Code, read-only tools on the checkout and the reports, model `AI_TRIAGE_MODEL`, at most 10 USD per run). Claude marks the ones it can show do not affect the project (e.g. a vulnerable function that is never called) as false positives and writes a recap. The run summary is that recap, then the hidden findings with Claude's reason, then the scanner tables, both collapsed. The run fails only for the blocking findings that are left.
 
 - Secrets (gitleaks) and API operations without authentication are never hidden.
-- Without the `ANTHROPIC_API_KEY` secret, or if Claude fails, nothing is hidden and the scanner tables are shown expanded.
+- Without the `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` secret, or if Claude fails, nothing is hidden and the scanner tables are shown expanded.
 - A hidden finding is checked again at every run; to ignore one for good, add it to the scanner's ignore file (`.gitleaksignore`, `OSV_CONFIG`, `.github/zizmor.yml`, `TRIVY_IGNOREFILE`, `ZAP_RULES_FILE`, `API_AUTH_ALLOWLIST`, `NUCLEI_EXCLUDE`). Claude's reason names the entry to add.
-- Claude reads the source code, so when `ANTHROPIC_API_KEY` is passed the code is sent to the Anthropic API: check that the project's contract allows it.
+- Claude reads the source code, so when one of those secrets is passed the code is sent to Anthropic: check that the project's contract allows it.
 
 It accepts these optional inputs:
 
@@ -1938,6 +1938,7 @@ It also accepts these optional secrets:
 - **ZAP_KEYCLOAK_USERNAME** and **ZAP_KEYCLOAK_PASSWORD**: Keycloak user for the authenticated ZAP API scan.
 - **TRIVY_REGISTRY_USERNAME** and **TRIVY_REGISTRY_PASSWORD**: registry credentials for `TRIVY_IMAGES` outside GHCR.
 - **ANTHROPIC_API_KEY**: Anthropic API key for `RUN_AI_TRIAGE`.
+- **CLAUDE_CODE_OAUTH_TOKEN**: token from `claude setup-token`, used for `RUN_AI_TRIAGE` when `ANTHROPIC_API_KEY` is not set. The triage then runs on that person's Claude subscription and counts against their usage limits instead of API credits.
 
 The calling job must grant `contents: read` and `packages: read`.
 

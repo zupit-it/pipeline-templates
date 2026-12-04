@@ -144,6 +144,11 @@ on:
       ANTHROPIC_API_KEY:
         description: Anthropic API key for RUN_AI_TRIAGE
         required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: >-
+          Token from `claude setup-token`, used for RUN_AI_TRIAGE when ANTHROPIC_API_KEY is not set: the triage counts
+          against that Claude subscription's usage limits instead of API credits
+        required: false
       ZAP_KEYCLOAK_USERNAME:
         required: false
       ZAP_KEYCLOAK_PASSWORD:
@@ -698,6 +703,7 @@ jobs:
       - name: Review the findings with Claude
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MODEL: ${{ inputs.AI_TRIAGE_MODEL }}
           JOBS: ${{ toJSON(needs) }}
           PROMPT: |
@@ -735,12 +741,18 @@ jobs:
           done > .security-reports/scanners.md
 
           note=""
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
-            note="Claude review skipped: the ANTHROPIC_API_KEY secret is not set, nothing is hidden."
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            auth=(--bare) # --bare reads only ANTHROPIC_API_KEY
+          elif [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            # subscription token, which --bare ignores: user settings only, so the repository's hooks don't run
+            auth=(--setting-sources user)
+          fi
+          if [ "${#auth[@]}" -eq 0 ]; then
+            note="Claude review skipped: neither the ANTHROPIC_API_KEY nor the CLAUDE_CODE_OAUTH_TOKEN secret is set, nothing is hidden."
           else
             # ponytail: fixed 10 USD cap per run, make it an input if a large repository needs more
-            npx -y @anthropic-ai/claude-code@2.1.334 -p "$PROMPT" --model "$MODEL" --effort high \
-              --bare --restricted --strict-mcp-config --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \
+            npx -y @anthropic-ai/claude-code@2.1.334 -p "$PROMPT" --model "$MODEL" --effort high "${auth[@]}" \
+              --restricted --strict-mcp-config --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \
               --max-budget-usd 10 --no-session-persistence --output-format json --json-schema "$SCHEMA" > claude.json || true
             # an API error also exits 0: only a structured output counts
             if jq -e '.structured_output.recap' claude.json > /dev/null 2>&1; then
