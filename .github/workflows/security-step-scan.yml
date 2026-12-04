@@ -630,12 +630,15 @@ jobs:
         env:
           NUCLEI_TARGETS: ${{ inputs.NUCLEI_TARGETS }}
           NUCLEI_EXCLUDE: ${{ inputs.NUCLEI_EXCLUDE }}
+          # Nuclei downloads its templates from the GitHub API at start: without a token the runner's shared IP hits
+          # the anonymous rate limit and the scan stops with "no templates provided for scan"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p nuclei-out
           for target in $NUCLEI_TARGETS; do echo "$target"; done > nuclei-out/targets.txt
           exclude=$(xargs <<< "$NUCLEI_EXCLUDE" | tr ' ' ,)
 
-          docker run --rm \
+          docker run --rm -e GITHUB_TOKEN \
             -v "$PWD/nuclei-out:/work:rw" \
             projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb \
               -l /work/targets.txt \
